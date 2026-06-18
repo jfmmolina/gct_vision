@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/app_theme.dart';
 import '../historial/historial_screen.dart';
 import '../flota/flota_screen.dart';
+import '../flota/mapa_webview_screen.dart'; // IMPORTACIÓN CONFIRMADA
 import '../login/login_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -38,7 +39,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   String _traducirMes(String mes) {
-    Map<String, String> meses = {'January': 'Ene', 'February': 'Feb', 'March': 'Mar', 'April': 'Abr', 'May': 'May', 'June': 'Jun', 'July': 'Jul', 'August': 'Ago', 'September': 'Sep', 'October': 'Oct', 'November': 'Nov', 'December': 'Dic'};
+    Map<String, String> meses = {
+      'January': 'Ene', 'February': 'Feb', 'March': 'Mar', 
+      'April': 'Abr', 'May': 'May', 'June': 'Jun', 
+      'July': 'Jul', 'August': 'Ago', 'September': 'Sep', 
+      'October': 'Oct', 'November': 'Nov', 'December': 'Dic'
+    };
     return meses[mes] ?? mes;
   }
 
@@ -92,7 +98,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         });
       }
     } catch (e) {
-      print("Error: $e");
+      debugPrint("Error: $e");
       setState(() => cargando = false);
     }
   }
@@ -169,6 +175,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       body: RefreshIndicator(
         onRefresh: _obtenerDatosDeAPI,
         child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -186,7 +193,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               _buildGraficaClientes(), 
               const SizedBox(height: 30),
               
-              // --- INTEGRACIÓN DE LA NUEVA GRÁFICA DE RUTAS ABAJO DEL TODO ---
+              // --- INTEGRACIÓN DE LA NUEVA GRÁFICA DE RUTAS ABAJO DEL 
               _sectionTitle("Viajes por Ruta (Mes Actual)"),
               _buildGraficaRutas(),
               const SizedBox(height: 20),
@@ -252,7 +259,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 5)]),
       child: LineChart(LineChartData(
         gridData: const FlGridData(show: false),
-        lineTouchData: LineTouchData(touchTooltipData: LineTouchTooltipData(tooltipBgColor: Colors.blueGrey.shade900, getTooltipItems: (touchedSpots) => touchedSpots.map((spot) => LineTooltipItem(spot.y.toInt().toString(), const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14))).toList())),
+        lineTouchData: LineTouchData(
+          touchTooltipData: LineTouchTooltipData(
+            tooltipBgColor: Colors.blueGrey.shade900, 
+            getTooltipItems: (touchedSpots) => touchedSpots.map((spot) => LineTooltipItem(spot.y.toInt().toString(), const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14))).toList(),
+          ),
+        ),
         titlesData: FlTitlesData(
           bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, interval: 1, getTitlesWidget: (val, meta) {
             if (val.toInt() >= trendLabels.length || val.toInt() < 0) return const Text("");
@@ -269,15 +281,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildGraficaClientes() {
+    if (graficaDatos.isEmpty) return const SizedBox();
+
+    // 1. BUSCAMOS EL VALOR MÁS ALTO DE LA API
+    double valorMaximo = graficaDatos.reduce((a, b) => a > b ? a : b);
+    
+    // 2. TRUCO MATEMÁTICO TRUNCADO: Forzamos a que el techo sea el siguiente múltiplo de 50
+    // Si la barra más alta es 217, (217 * 1.15) = ~249.5. Al dividir entre 50, da 4.99. 
+    // .ceil() lo sube a 5, y 5 * 50 = 250 exactos. ¡Adiós números montados!
+    double limiteSuperiorY = valorMaximo > 0 ? ((valorMaximo * 1.15) / 50).ceil() * 50.0 : 100;
+
     return Container(
       height: 250,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 5)]),
       child: BarChart(BarChartData(
-        maxY: 150,
-        barTouchData: BarTouchData(touchTooltipData: BarTouchTooltipData(tooltipBgColor: Colors.blueGrey.shade900, getTooltipItem: (group, groupIndex, rod, rodIndex) => BarTooltipItem(rod.toY.toInt().toString(), const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)))),
+        maxY: limiteSuperiorY, 
+        barTouchData: BarTouchData(
+          touchTooltipData: BarTouchTooltipData(
+            tooltipBgColor: Colors.blueGrey.shade900, 
+            getTooltipItem: (group, groupIndex, rod, rodIndex) => BarTooltipItem(rod.toY.toInt().toString(), const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+          ),
+        ),
         titlesData: FlTitlesData(
-          leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 35)),
+          leftTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true, 
+              reservedSize: 40,
+              interval: 50, // Escala limpia de 50 en 50
+              getTitlesWidget: (value, meta) {
+                // Evitamos pintar números flotantes intermedios fuera de la escala de 50
+                if (value % 50 != 0) return const SizedBox();
+                
+                return SideTitleWidget(
+                  axisSide: meta.axisSide,
+                  child: Text(
+                    value.toInt().toString(), 
+                    style: const TextStyle(fontSize: 10, color: Colors.blueGrey, fontWeight: FontWeight.w500)
+                  ),
+                );
+              },
+            ),
+          ),
           bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, getTitlesWidget: (val, meta) {
             if (val.toInt() >= graficaLabels.length || val.toInt() < 0) return const Text("");
             String label = graficaLabels[val.toInt()];
@@ -293,7 +338,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // --- NUEVO COMPONENTE DE BARRAS HORIZONTALES PARA LAS RUTAS ---
   Widget _buildGraficaRutas() {
     if (rutasDatos.isEmpty) return const SizedBox();
 
@@ -303,11 +347,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15), boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 5)]),
-      child: ListView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        itemCount: rutasDatos.length,
-        itemBuilder: (context, index) {
+      child: Column(
+        children: List.generate(rutasDatos.length, (index) {
           String ruta = rutasLabels[index];
           double cantidad = rutasDatos[index];
           double porcentajeAncho = cantidad / maxValor;
@@ -348,7 +389,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
             ),
           );
-        },
+        }),
       ),
     );
   }
@@ -391,9 +432,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (jsonResponse['status'] == 'success') {
           final listaTrips = List<Map<String, dynamic>>.from(jsonResponse['trips']);
           return listaTrips.where((trip) {
-            String plate = (trip['plate'] ?? "").toString().toUpperCase();
-            String state = (trip['current_state'] ?? "").toString().toUpperCase();
-            return plate == placaBuscada && state == "FINALIZADO";
+            String plate = (trip['plate'] ?? "").toString().toUpperCase().trim();
+            return plate == placaBuscada;
           }).toList();
         }
       }
@@ -411,85 +451,222 @@ class _DashboardScreenState extends State<DashboardScreen> {
       isScrollControlled: true,
       builder: (context) {
         return Container(
-          height: 320,
-          decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.only(topLeft: Radius.circular(25), topRight: Radius.circular(25))),
-          padding: const EdgeInsets.only(top: 15, left: 20, bottom: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(child: Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(10)))),
-              const SizedBox(height: 20),
-              Text("Historial: $placa", style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.black87)),
-              const SizedBox(height: 4),
-              const Text("Mostrando viajes finalizados de los últimos 7 días", style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
-              const SizedBox(height: 20),
+          height: 450,
+          decoration: const BoxDecoration(
+            color: Colors.white, 
+            borderRadius: BorderRadius.only(topLeft: Radius.circular(25), topRight: Radius.circular(25))
+          ),
+          padding: const EdgeInsets.only(top: 15, left: 20, right: 20, bottom: 20),
+          child: FutureBuilder<List<Map<String, dynamic>>>(
+            future: _buscarViajesPorPlaca(placa),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
               
-              Expanded(
-                child: FutureBuilder<List<Map<String, dynamic>>>(
-                  future: _buscarViajesPorPlaca(placa),
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-                    if (!snapshot.hasData || snapshot.data!.isEmpty) return const Center(child: Text("No se encontraron viajes finalizados recientes para esta placa.", textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 14)));
+              if (!snapshot.hasData || snapshot.data!.isEmpty) {
+                return Column(
+                  children: [
+                    Center(child: Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(10)))),
+                    const SizedBox(height: 50),
+                    const Icon(Icons.directions_car_filled_outlined, size: 60, color: Colors.grey),
+                    const SizedBox(height: 15),
+                    Text("No se encontraron registros para la placa $placa", textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 14)),
+                  ],
+                );
+              }
 
-                    final viajesEncontrados = snapshot.data!;
-                    return ListView.builder(
-                      scrollDirection: Axis.horizontal,
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: viajesEncontrados.length,
-                      itemBuilder: (context, index) {
-                        final viaje = viajesEncontrados[index];
-                        String fechaCargue = viaje["loading_schedule"] ?? "N/A";
-                        if (fechaCargue.length > 10) fechaCargue = fechaCargue.substring(0, 10);
-                        String etiquetaFecha = "Fecha cargue: $fechaCargue";
-                        String ruta = viaje["route_name"] ?? "Ruta N/A";
+              final todosLosViajes = snapshot.data!;
+              final estadosConMapa = [
+                "PROGRAMADO", 
+                "ENTURNE CARGA", 
+                "ENTURNE DESCARGA", 
+                "ON ROUTE", 
+                "ZONA DE CARGA", 
+                "ZONA DE DESCARGA"
+              ];
 
-                        return Container(
-                          width: 220,
-                          margin: const EdgeInsets.only(right: 15),
-                          decoration: BoxDecoration(color: AppTheme.grisFondo, borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.grey.shade200)),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Expanded(child: Text(etiquetaFecha, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.black87))),
-                                    const Icon(Icons.check_circle, color: Colors.green, size: 20),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                Row(
-                                  children: [
-                                    const Icon(Icons.route, size: 16, color: Colors.blueGrey),
-                                    const SizedBox(width: 8),
-                                    Expanded(child: Text(ruta, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: Colors.black87))),
-                                  ],
-                                ),
-                                const Spacer(),
-                                SizedBox(
-                                  width: double.infinity,
-                                  height: 40,
-                                  child: ElevatedButton(
-                                    style: ElevatedButton.styleFrom(backgroundColor: AppTheme.azulGCT, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                                    onPressed: () {
-                                      Navigator.pop(context); 
-                                      Navigator.push(context, MaterialPageRoute(builder: (context) => HistorialScreen(placa: placa, tripId: viaje["id"])));
-                                    },
-                                    child: const Text("Ver Analítica", style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-                                  ),
-                                )
-                              ],
-                            ),
-                          ),
+              Map<String, dynamic>? viajeEnVivo;
+              try {
+                viajeEnVivo = todosLosViajes.firstWhere((t) {
+                  String estadoTrip = t['current_state'].toString().toUpperCase().trim();
+                  return estadosConMapa.contains(estadoTrip);
+                });
+              } catch (_) {
+                viajeEnVivo = null;
+              }
+
+              final historialViajes = todosLosViajes.where((t) {
+                String estadoTrip = t['current_state'].toString().toUpperCase().trim();
+                return estadoTrip == "FINALIZADO" || estadoTrip == "CANCELADO";
+              }).toList();
+
+              Color colorFondoTarjeta = Colors.orange.shade50;
+              Color colorBordeTarjeta = Colors.orange.shade300;
+              Color colorTextoTarjeta = Colors.orange.shade900;
+              IconData iconoEstado = Icons.pending_actions;
+
+              if (viajeEnVivo != null) {
+                String est = viajeEnVivo['current_state'].toString().toUpperCase().trim();
+                if (est == "ON ROUTE") {
+                  colorFondoTarjeta = Colors.green.shade50;
+                  colorBordeTarjeta = Colors.green.shade300;
+                  colorTextoTarjeta = Colors.green.shade900;
+                  iconoEstado = Icons.location_on;
+                } else if (est.contains("CARGA") || est.contains("DESCARGA") || est.contains("ENTURNE")) {
+                  colorFondoTarjeta = Colors.blue.shade50;
+                  colorBordeTarjeta = Colors.blue.shade300;
+                  colorTextoTarjeta = Colors.blue.shade900;
+                  iconoEstado = Icons.local_shipping;
+                }
+              }
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(child: Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(10)))),
+                  const SizedBox(height: 15),
+                  Text("Vehículo: $placa", style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.black87)),
+                  const SizedBox(height: 15),
+
+                  if (viajeEnVivo != null) ...[
+                    InkWell(
+                      onTap: () {
+                        Navigator.pop(context);
+                        
+                        // CORRECCIÓN PERFECTA: Llamamos exactamente a la misma variable limpia que usa flota_screen
+                        String idViaje = viajeEnVivo!["id"].toString();
+                        String urlFinalMapa = viajeEnVivo ["url_map_iframe"] ?? "https://gctsatelital.com/public/map_espejo/$idViaje";
+
+                        Navigator.push(
+                          context, 
+                          MaterialPageRoute(
+                            builder: (context) => MapaWebViewScreen(
+                              placa: placa,
+                              urlMapa: urlFinalMapa, 
+                            )
+                          )
                         );
                       },
-                    );
-                  },
-                ),
-              )
-            ],
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: colorFondoTarjeta,
+                          borderRadius: BorderRadius.circular(15),
+                          border: Border.all(color: colorBordeTarjeta),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(iconoEstado, size: 32, color: colorTextoTarjeta),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        "📌 ESTADO: ${viajeEnVivo['current_state'].toString().toUpperCase()}",
+                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: colorTextoTarjeta),
+                                      ),
+                                      const Icon(Icons.arrow_forward_ios, size: 12, color: Colors.black45),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text("Ruta: ${viajeEnVivo['route_name'] ?? 'N/A'}", style: const TextStyle(fontSize: 12, color: Colors.black87, fontWeight: FontWeight.w500)),
+                                  Text("Cliente: ${viajeEnVivo['client_name'] ?? 'ECOPETROL'}", style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+
+                  const Text("Historial de viajes recientes (7 días)", style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+                  const SizedBox(height: 10),
+
+                  Expanded(
+                    child: historialViajes.isEmpty
+                        ? const Center(child: Text("No registra viajes finalizados o cancelados recientemente.", style: TextStyle(color: Colors.grey, fontSize: 12)))
+                        : ListView.builder(
+                            scrollDirection: Axis.horizontal,
+                            physics: const BouncingScrollPhysics(),
+                            itemCount: historialViajes.length,
+                            itemBuilder: (context, index) {
+                              final viaje = historialViajes[index];
+                              String estado = (viaje["current_state"] ?? "").toString().toUpperCase();
+                              String fechaCargue = viaje["loading_schedule"] ?? "N/A";
+                              if (fechaCargue.length > 10) fechaCargue = fechaCargue.substring(0, 10);
+                              String ruta = viaje["route_name"] ?? "Ruta N/A";
+
+                              bool esCancelado = estado == "CANCELADO";
+
+                              int idViaje = 0;
+                              if (viaje["id"] is num) {
+                                idViaje = (viaje["id"] as num).toInt();
+                              } else if (viaje["id"] is String) {
+                                idViaje = int.tryParse(viaje["id"]) ?? 0;
+                              }
+
+                              return Container(
+                                width: 220,
+                                margin: const EdgeInsets.only(right: 15, bottom: 5),
+                                decoration: BoxDecoration(color: AppTheme.grisFondo, borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.grey.shade200)),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(14),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(child: Text("Cargue: $fechaCargue", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.black87))),
+                                          Icon(
+                                            esCancelado ? Icons.cancel : Icons.check_circle, 
+                                            color: esCancelado ? Colors.red : Colors.green, 
+                                            size: 18
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        children: [
+                                          const Icon(Icons.route, size: 14, color: Colors.blueGrey),
+                                          const SizedBox(width: 6),
+                                          Expanded(child: Text(ruta, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black87))),
+                                        ],
+                                      ),
+                                      const Spacer(),
+                                      SizedBox(
+                                        width: double.infinity,
+                                        height: 36,
+                                        child: ElevatedButton(
+                                          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.azulGCT, elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                                          onPressed: () {
+                                            Navigator.pop(context); 
+                                            Navigator.push(context, MaterialPageRoute(builder: (context) => HistorialScreen(placa: placa, tripId: idViaje)));
+                                          },
+                                          child: Text(
+                                            esCancelado ? "Ver Reporte" : "Ver Analítica RAG", 
+                                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)
+                                          ),
+                                        ),
+                                      )
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  )
+                ],
+              );
+            },
           ),
         );
       }
